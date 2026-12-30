@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulator Motor Listrik 3 Fasa Multi-Mode (IEC 60617)</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js untuk grafik arus real-time -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+    <!-- Font Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #0b1120;
+            color: #e2e8f0;
+            font-family: 'Inter', sans-serif;
+        }
+        /* Grid halus ala CAD / SCADA */
+        .scada-grid {
+            background-image:
+                linear-gradient(to right, rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+        /* Tombol push button 3D */
+        .btn-push:active { transform: translateY(2px); }
+
+        /* Animasi halus & snap-action untuk tuas kontak IEC 60617 */
+        .iec-blade, .iec-linkage {
+            transition: transform 0.28s cubic-bezier(0.34, 1.45, 0.64, 1), stroke 0.2s ease;
+        }
+        body.slow-mo .iec-blade,
+        body.slow-mo .iec-linkage {
+            transition-duration: 0.9s;
+        }
+        .iec-coil-box {
+            transition: fill 0.2s ease, stroke 0.2s ease, filter 0.2s ease;
+        }
+        /* Aliran arus putus-putus */
+        @keyframes flowAnim {
+            to { stroke-dashoffset: -24; }
+        }
+        .wire-flow {
+            stroke-dasharray: 6 6;
+            animation: flowAnim 0.7s linear infinite;
+        }
+        body.slow-mo .wire-flow {
+            animation-duration: 2.1s;
+        }
+        /* Klikable SVG */
+        .svg-btn { cursor: pointer; }
+        .svg-btn:hover { filter: brightness(1.25); }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- Header -->
+    <header class="border-b border-slate-800 bg-slate-950/90 backdrop-blur sticky top-0 z-30">
+        <div class="max-w-[1440px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+                    <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-base sm:text-lg font-bold tracking-tight text-white">Simulator Motor Listrik 3 Fasa (IEC 60617)</h1>
+                    <p class="text-[11px] font-mono text-slate-400">Star-Delta • DOL • Forward-Reverse • 2 Motor Bergantian</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+                <div id="statusBadge" class="px-3 py-1.5 rounded-full text-xs font-mono font-semibold bg-slate-800 text-slate-400 border border-slate-700 flex items-center gap-2">
+                    <span id="statusDot" class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>
+                    <span id="statusText">STANDBY (OFF)</span>
+                </div>
+                <button id="btnSlowMoTop" class="btn-push px-3 py-1.5 rounded-full text-xs font-mono font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-600 transition flex items-center gap-1.5">
+                    <span>SLOW-MO (0.3x)</span>
+                    <span id="txtSlowMoTop" class="px-1.5 py-0.5 rounded bg-slate-700 text-slate-400 text-[10px]">OFF</span>
+                </button>
+            </div>
+        </div>
+        <!-- Bar Pemilih Mode Simulator -->
+        <div class="border-t border-slate-800/80 bg-slate-900/60">
+            <div class="max-w-[1440px] mx-auto px-4 py-2 flex items-center gap-2 overflow-x-auto">
+                <span class="text-[10px] font-mono text-slate-500 uppercase tracking-wider shrink-0 mr-1">Mode:</span>
+                <button id="tabSD" onclick="setMode('STAR_DELTA')" class="px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-cyan-600 text-white border border-cyan-500 transition shrink-0">1. Star-Delta (Y-Δ)</button>
+                <button id="tabDOL" onclick="setMode('DOL')" class="px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition shrink-0">2. Starting DOL</button>
+                <button id="tabFR" onclick="setMode('FWD_REV')" class="px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition shrink-0">3. Forward - Reverse</button>
+                <button id="tabALT" onclick="setMode('ALT_2M')" class="px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition shrink-0">4. 2 Motor Bergantian</button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Konten Utama -->
+    <main class="flex-1 max-w-[1440px] w-full mx-auto px-3 sm:px-4 py-4 grid grid-cols-1 xl:grid-cols-12 gap-4">
+
+        <!-- Kolom Kiri (Diagram Daya & Kontrol) -->
+        <section class="xl:col-span-9 grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+            <!-- Panel Rangkaian Daya -->
+            <div class="lg:col-span-7 bg-slate-900/80 border border-slate-800 rounded-2xl overflow-hidden flex flex-col shadow-xl">
+                <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
+                    <span class="text-xs font-mono font-semibold text-cyan-400 uppercase tracking-wider">Rangkaian Daya (3×380V / 50Hz)</span>
+                    <span id="powerSubtitle" class="text-[10px] font-mono text-slate-400">K1 (Utama) • K3 (Delta) • K2 (Star) Sejajar</span>
+                </div>
+                <div class="p-2 sm:p-3 scada-grid flex-1 flex items-center justify-center overflow-x-auto">
+                    <svg id="powerSvg" viewBox="0 0 640 430" class="w-full max-w-[640px] h-auto select-none"></svg>
+                </div>
+            </div>
+
+            <!-- Panel Rangkaian Kontrol (220V) -->
+            <div class="lg:col-span-5 bg-slate-900/80 border border-slate-800 rounded-2xl overflow-hidden flex flex-col shadow-xl">
+                <div class="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between bg-slate-950/60">
+                    <span class="text-xs font-mono font-semibold text-amber-400 uppercase tracking-wider">Rangkaian Kontrol (220V)</span>
+                    <span id="ctrlSubtitle" class="text-[10px] font-mono text-slate-400">Klik S1 / S0 / Q2 langsung</span>
+                </div>
+                <div class="p-2 sm:p-3 scada-grid flex-1 flex items-center justify-center overflow-x-auto">
+                    <svg id="ctrlSvg" viewBox="0 0 420 430" class="w-full max-w-[420px] h-auto select-none"></svg>
+                </div>
+            </div>
+
+            <!-- Grafik Arus Real-time -->
+            <div class="lg:col-span-12 bg-slate-900/80 border border-slate-800 rounded-2xl p-4 shadow-xl">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <span class="text-xs font-mono font-semibold text-cyan-400 uppercase tracking-wider">Grafik Arus Start (Ampere): Aktual vs Referensi DOL</span>
+                    <div class="text-xs font-mono flex gap-4">
+                        <span class="text-cyan-400">Arus: <strong id="valCurrent">0.0</strong> A</span>
+                        <span class="text-emerald-400">Torsi: <strong id="valTorque">0</strong>%</span>
+                        <span class="text-purple-400">Timer T1: <strong id="valTimer">0.0</strong>s</span>
+                    </div>
+                </div>
+                <div class="h-44 sm:h-52 w-full">
+                    <canvas id="currentChart"></canvas>
+                </div>
+            </div>
+        </section>
+
+        <!-- Kolom Kanan (Panel Operator & Log) -->
+        <aside class="xl:col-span-3 flex flex-col gap-4">
+            <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3 shadow-xl">
+                <h2 class="text-xs font-mono font-semibold text-slate-400 uppercase tracking-wider">Panel Operator</h2>
+
+                <!-- Tombol MCB -->
+                <button id="btnMCB" class="btn-push w-full py-2.5 rounded-xl font-mono text-xs font-bold bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-200 transition">
+                    MCB Q1 / Q2 : <span id="txtMCB" class="text-rose-400">OFF</span>
+                </button>
+
+                <!-- Tombol START & STOP -->
+                <div id="stdControls" class="grid grid-cols-2 gap-2.5">
+                    <button id="btnStart" class="btn-push py-3 rounded-xl font-mono text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/20 transition">
+                        START (S1)
+                    </button>
+                    <button id="btnStop" class="btn-push py-3 rounded-xl font-mono text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/20 transition">
+                        STOP (S0)
+                    </button>
+                </div>
+
+                <!-- Tombol Khusus Forward - Reverse -->
+                <div id="frControls" class="hidden space-y-2.5">
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <button onclick="pressFwd()" class="btn-push py-2.5 rounded-xl font-mono text-[11px] font-bold bg-cyan-600 hover:bg-cyan-500 text-white transition">
+                            FWD (S1)
+                        </button>
+                        <button onclick="pressRev()" class="btn-push py-2.5 rounded-xl font-mono text-[11px] font-bold bg-indigo-600 hover:bg-indigo-500 text-white transition">
+                            REV (S2)
+                        </button>
+                    </div>
+                    <button onclick="pressStop()" class="btn-push w-full py-2.5 rounded-xl font-mono text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white transition">
+                        STOP (S0)
+                    </button>
+                </div>
+
+                <!-- Pengaturan Timer T1 -->
+                <div class="pt-2 border-t border-slate-800">
+                    <div class="flex justify-between text-[11px] font-mono text-slate-400 mb-1">
+                        <span>Timer T1 (Y→Δ / Siklus)</span>
+                        <span class="text-purple-400 font-bold"><span id="lblT1">3.5</span> s</span>
+                    </div>
+                    <input id="rngT1" type="range" min="1" max="10" step="0.5" value="3.5" class="w-full accent-purple-500 cursor-pointer">
+                </div>
+
+                <!-- Pengaturan Beban Motor -->
+                <div>
+                    <div class="flex justify-between text-[11px] font-mono text-slate-400 mb-1">
+                        <span>Beban Motor (%)</span>
+                        <span class="text-cyan-400 font-bold"><span id="lblLoad">80</span>%</span>
+                    </div>
+                    <input id="rngLoad" type="range" min="20" max="120" step="5" value="80" class="w-full accent-cyan-500 cursor-pointer">
+                </div>
+
+                <!-- Simulasi Overload Trip & Reset -->
+                <div class="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800">
+                    <button id="btnTrip" class="btn-push py-2 rounded-xl font-mono text-[11px] font-bold bg-amber-600/20 hover:bg-amber-600/30 text-amber-400 border border-amber-500/40 transition">
+                        TRIP TOR
+                    </button>
+                    <button id="btnReset" class="btn-push py-2 rounded-xl font-mono text-[11px] font-bold bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-400 border border-cyan-500/40 transition">
+                        RESET TOR
+                    </button>
+                </div>
+
+                <!-- Tombol Slow Motion -->
+                <button id="btnSlowMo" class="btn-push w-full py-2 rounded-xl font-mono text-[11px] font-bold bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-300 transition flex items-center justify-center gap-2">
+                    <span>SLOW-MO (0.3x)</span>
+                    <span id="txtSlowMo" class="px-1.5 py-0.5 rounded bg-slate-700 text-slate-400">OFF</span>
+                </button>
+            </div>
+
+            <!-- Event Log -->
+            <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 flex-1 flex flex-col min-h-[180px] shadow-xl">
+                <div class="flex items-center justify-between mb-2">
+                    <h2 class="text-xs font-mono font-semibold text-slate-400 uppercase tracking-wider">Log Kejadian</h2>
+                    <button id="btnClearLog" class="text-[10px] font-mono text-slate-500 hover:text-slate-300 transition">Hapus</button>
+                </div>
+                <div id="eventLog" class="flex-1 overflow-y-auto max-h-56 space-y-1 text-[11px] font-mono text-slate-300 pr-1"></div>
+            </div>
+        </aside>
+    </main>
+
+    <script>
+        // Helper Log Kejadian
+        function log(msg, colorClass = 'text-slate-300') {
+            const box = document.getElementById('eventLog');
+            if (!box) return;
+            const time = new Date().toLocaleTimeString('id-ID', { hour12: false });
+            const div = document.createElement('div');
+            div.className = 'leading-snug border-b border-slate-800/60 pb-1';
+            div.innerHTML = `<span class="text-slate-500">[${time}]</span> <span class="${colorClass}">${msg}</span>`;
+            box.prepend(div);
+        }
+
+        // State Simulasi Multi-Mode
+        const s = {
+            mode: 'STAR_DELTA', // STAR_DELTA | DOL | FWD_REV | ALT_2M
+            mcb: false,
+            trip: false,
+            running: false,
+            phase: 'STOP',      // STOP | STAR | TRANSITION | DELTA | DOL | FWD | REV | M1 | M2 | TRIP
+            k1: false,
+            k2: false,
+            k3: false,
+            t1Set: 3.5,
+            t1Elapsed: 0,
+            transTimer: 0,
+            loadPct: 80,
+            current: 0,
+            torque: 0,
+            angle: 0,
+            angle2: 0,
+            slowMo: false
+        };
+
+        // Komponen Reusable SVG IEC 60617
+        const bRot = (on) => on ? 'rotate(0deg)' : 'rotate(-24deg)';
+        const cGlow = (on, col) => on
+            ? `fill="${col}33" stroke="${col}" style="filter:drop-shadow(0 0 8px ${col})"`
+            : `fill="#0f172a" stroke="#475569"`;
+
+        function mk3P(xs, yTop, yBot, on, col) {
+            return xs.map(x => `
+                <circle cx="${x}" cy="${yTop}" r="2.5" fill="#94a3b8"/>
+                <circle cx="${x}" cy="${yBot}" r="2.5" fill="#94a3b8"/>
+                <line class="iec-blade" x1="${x}" y1="${yBot}" x2="${x}" y2="${yTop}" stroke="${on ? col : '#cbd5e1'}" stroke-width="2.6" style="transform-origin:${x}px ${yBot}px;transform:${bRot(on)}"/>
+            `).join('') + `<line class="iec-linkage" x1="${xs[0]-6}" y1="${(yTop+yBot)/2}" x2="${xs[2]-6}" y2="${(yTop+yBot)/2}" stroke="${on ? col : '#64748b'}" stroke-width="1.5" stroke-dasharray="4 3" style="transform:${on ? 'translateX(6px)' : 'translateX(0px)'}"/>`;
+        }
+
+        function mkAux(x, yTop, yBot, closed, col) {
+            return `
+                <circle cx="${x}" cy="${yTop}" r="2.2" fill="#94a3b8"/>
+                <circle cx="${x}" cy="${yBot}" r="2.2" fill="#94a3b8"/>
+                <line class="iec-blade" x1="${x}" y1="${yBot}" x2="${x}" y2="${yTop}" stroke="${closed ? col : '#94a3b8'}" stroke-width="2.4" style="transform-origin:${x}px ${yBot}px;transform:${closed ? 'rotate(0deg)' : 'rotate(-28deg)'}"/>
+            `;
+        }
+
+        // Ganti Mode Simulator
+        function setMode(mode) {
+            if (s.mode === mode) return;
+            s.mode = mode;
+            s.running = false;
+            s.phase = s.trip ? 'TRIP' : 'STOP';
+            s.k1 = s.k2 = s.k3 = false;
+            s.t1Elapsed = 0;
+            s.current = 0;
+            s.torque = 0;
+
+            const tabs = { STAR_DELTA: 'tabSD', DOL: 'tabDOL', FWD_REV: 'tabFR', ALT_2M: 'tabALT' };
+            Object.entries(tabs).forEach(([m, id]) => {
+                const el = document.getElementById(id);
+                el.className = (m === mode)
+                    ? 'px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-cyan-600 text-white border border-cyan-500 transition shrink-0'
+                    : 'px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-slate-800 text-slate-300 border border-slate-700 hover:bg-slate-700 transition shrink-0';
+            });
+
+            const isFR = mode === 'FWD_REV';
+            document.getElementById('stdControls').classList.toggle('hidden', isFR);
+            document.getElementById('frControls').classList.toggle('hidden', !isFR);
+
+            const pSub = document.getElementById('powerSubtitle');
+            const cSub = document.getElementById('ctrlSubtitle');
+            if (mode === 'STAR_DELTA') {
+                pSub.textContent = 'K1 (Utama) • K3 (Delta) • K2 (Star) Sejajar';
+                cSub.textContent = 'Klik S1 / S0 / Q2 langsung';
+            } else if (mode === 'DOL') {
+                pSub.textContent = 'Direct On Line (1 Kontaktor K1)';
+                cSub.textContent = 'Self-Holding K1 (13-14)';
+            } else if (mode === 'FWD_REV') {
+                pSub.textContent = 'Pembalik Urutan Fasa (KF / KR)';
+                cSub.textContent = 'Interlock Elektrik KF NC ↔ KR NC';
+            } else {
+                pSub.textContent = 'Motor 1 (K1) & Motor 2 (K2) Bergantian';
+                cSub.textContent = 'Timer T1 Siklus Otomatis M1 ↔ M2';
+            }
+
+            log(`Beralih ke mode: ${mode.replace('_', ' ')}`, 'text-cyan-400');
+            updateUI();
+        }
+
+        // Kontrol Aksi
+        function toggleMCB() {
+            s.mcb = !s.mcb;
+            if (!s.mcb) {
+                s.running = false;
+                s.phase = s.trip ? 'TRIP' : 'STOP';
+                s.k1 = s.k2 = s.k3 = false;
+                s.t1Elapsed = 0;
+            }
+            log(`MCB Q1/Q2 -> ${s.mcb ? 'ON' : 'OFF'}`, s.mcb ? 'text-emerald-400' : 'text-rose-400');
+            updateUI();
+        }
+
+        function pressStart() {
+            if (!s.mcb) { log('Gagal START: MCB Q1/Q2 masih OFF!', 'text-amber-400'); return; }
+            if (s.trip) { log('Gagal START: TOR sedang TRIP!', 'text-rose-400'); return; }
+            if (s.running) return;
+            s.running = true;
+            s.t1Elapsed = 0;
+            if (s.mode === 'STAR_DELTA') {
+                s.phase = 'STAR'; s.k1 = true; s.k2 = true; s.k3 = false;
+                log('START (S1): K1 & K2 (STAR) AKTIF', 'text-amber-400');
+            } else if (s.mode === 'DOL') {
+                s.phase = 'DOL'; s.k1 = true; s.k2 = false; s.k3 = false;
+                log('START (S1): DOL K1 AKTIF (arus start tinggi)', 'text-emerald-400');
+            } else if (s.mode === 'ALT_2M') {
+                s.phase = 'M1'; s.k1 = true; s.k2 = false; s.k3 = false;
+                log('START (S1): Motor 1 (K1) AKTIF, Timer T1 berjalan', 'text-cyan-400');
+            }
+            updateUI();
+        }
+
+        function pressFwd() {
+            if (!s.mcb) { log('Gagal FWD: MCB Q1/Q2 masih OFF!', 'text-amber-400'); return; }
+            if (s.trip) { log('Gagal FWD: TOR sedang TRIP!', 'text-rose-400'); return; }
+            if (s.phase === 'REV') { log('Interlock: Tekan STOP (S0) dulu sebelum balik arah!', 'text-amber-400'); return; }
+            s.running = true; s.phase = 'FWD'; s.k1 = true; s.k2 = false; s.t1Elapsed = 0;
+            log('FORWARD (S1): Kontaktor KF AKTIF (arah kanan)', 'text-cyan-400');
+            updateUI();
+        }
+
+        function pressRev() {
+            if (!s.mcb) { log('Gagal REV: MCB Q1/Q2 masih OFF!', 'text-amber-400'); return; }
+            if (s.trip) { log('Gagal REV: TOR sedang TRIP!', 'text-rose-400'); return; }
+            if (s.phase === 'FWD') { log('Interlock: Tekan STOP (S0) dulu sebelum balik arah!', 'text-amber-400'); return; }
+            s.running = true; s.phase = 'REV'; s.k1 = false; s.k2 = true; s.t1Elapsed = 0;
+            log('REVERSE (S2): Kontaktor KR AKTIF (arah kiri)', 'text-indigo-400');
+            updateUI();
+        }
+
+        function pressStop() {
+            if (!s.running && s.phase !== 'TRIP') return;
+            s.running = false;
+            s.phase = s.trip ? 'TRIP' : 'STOP';
+            s.k1 = s.k2 = s.k3 = false;
+            s.t1Elapsed = 0;
+            log('STOP (S0): Semua kontaktor OPEN', 'text-slate-400');
+            updateUI();
+        }
+
+        function triggerTrip() {
+            if (s.trip) return;
+            s.trip = true;
+            s.running = false;
+            s.phase = 'TRIP';
+            s.k1 = s.k2 = s.k3 = false;
+            s.t1Elapsed = 0;
+            log('OVERLOAD TRIP! TOR 95-96 membuka.', 'text-rose-500');
+            updateUI();
+        }
+
+        function resetTOR() {
+            if (!s.trip) return;
+            s.trip = false;
+            s.phase = 'STOP';
+            log('TOR di-RESET. Sistem siap dijalankan.', 'text-cyan-400');
+            updateUI();
+        }
+
+        function toggleSlowMo() {
+            s.slowMo = !s.slowMo;
+            document.body.classList.toggle('slow-mo', s.slowMo);
+            const label = s.slowMo ? 'ON' : 'OFF';
+            const cls = s.slowMo
+                ? 'px-1.5 py-0.5 rounded bg-purple-500/25 text-purple-300'
+                : 'px-1.5 py-0.5 rounded bg-slate-700 text-slate-400';
+            document.getElementById('txtSlowMo').textContent = label;
+            document.getElementById('txtSlowMo').className = cls;
+            document.getElementById('txtSlowMoTop').textContent = label;
+            document.getElementById('txtSlowMoTop').className = cls + ' text-[10px]';
+            log(`Mode Slow Motion (0.3x) -> ${s.slowMo ? 'AKTIF' : 'NONAKTIF'}`, 'text-purple-400');
+        }
+
+        // Render Semua Diagram SVG dengan Gaya & Animasi IEC 60617 Seragam
+        function renderDiagrams() {
+            const pSvg = document.getElementById('powerSvg');
+            const cSvg = document.getElementById('ctrlSvg');
+            const qCol = s.mcb ? '#10b981' : '#ef4444';
+
+            const busbar = `
+                <text x="14" y="34" fill="#ef4444" font-size="11" font-family="JetBrains Mono" font-weight="700">L1 (R)</text>
+                <line x1="62" y1="30" x2="600" y2="30" stroke="#ef4444" stroke-width="3"/>
+                <text x="14" y="52" fill="#eab308" font-size="11" font-family="JetBrains Mono" font-weight="700">L2 (S)</text>
+                <line x1="62" y1="48" x2="600" y2="48" stroke="#eab308" stroke-width="3"/>
+                <text x="14" y="70" fill="#3b82f6" font-size="11" font-family="JetBrains Mono" font-weight="700">L3 (T)</text>
+                <line x1="62" y1="66" x2="600" y2="66" stroke="#3b82f6" stroke-width="3"/>
+            `;
+
+            const ctrlRail = `
+                <text x="12" y="28" fill="#ef4444" font-size="11" font-family="JetBrains Mono" font-weight="700">L</text>
+                <line x1="28" y1="24" x2="395" y2="24" stroke="#ef4444" stroke-width="2.5"/>
+                <text x="12" y="408" fill="#3b82f6" font-size="11" font-family="JetBrains Mono" font-weight="700">N</text>
+                <line x1="28" y1="404" x2="395" y2="404" stroke="#3b82f6" stroke-width="2.5"/>
+            `;
+
+            if (s.mode === 'STAR_DELTA') {
+                pSvg.innerHTML = `
+                    ${busbar}
+                    <circle cx="62" cy="30" r="3.5" fill="#ef4444"/>
+                    <circle cx="112" cy="48" r="3.5" fill="#eab308"/>
+                    <circle cx="162" cy="66" r="3.5" fill="#3b82f6"/>
+                    <line x1="62" y1="30" x2="62" y2="165" stroke="#ef4444" stroke-width="2.5"/>
+                    <line x1="112" y1="48" x2="112" y2="165" stroke="#eab308" stroke-width="2.5"/>
+                    <line x1="162" y1="66" x2="162" y2="165" stroke="#3b82f6" stroke-width="2.5"/>
+                    <g class="svg-btn" onclick="toggleMCB()">
+                        <rect x="40" y="88" width="144" height="46" rx="8" fill="#0f172a" stroke="#475569" stroke-width="1.5"/>
+                        <text x="112" y="102" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono" font-weight="700">MCB Q1 (3P)</text>
+                        ${mk3P([62,112,162], 95, 117, s.mcb, '#10b981')}
+                        <text x="112" y="129" text-anchor="middle" fill="${qCol}" font-size="9" font-family="JetBrains Mono" font-weight="700">${s.mcb ? 'ON' : 'OFF'}</text>
+                    </g>
+                    <circle cx="62" cy="142" r="3" fill="#ef4444"/><circle cx="112" cy="148" r="3" fill="#eab308"/><circle cx="162" cy="154" r="3" fill="#3b82f6"/>
+                    <path d="M62 142 H270 V165" fill="none" stroke="#ef4444" stroke-width="2"/>
+                    <path d="M112 148 H320 V165" fill="none" stroke="#eab308" stroke-width="2"/>
+                    <path d="M162 154 H370 V165" fill="none" stroke="#3b82f6" stroke-width="2"/>
+                    <line x1="478" y1="150" x2="578" y2="150" stroke="#f59e0b" stroke-width="3.5"/>
+                    <line x1="478" y1="150" x2="478" y2="165" stroke="#f59e0b" stroke-width="2.5"/>
+                    <line x1="528" y1="150" x2="528" y2="165" stroke="#f59e0b" stroke-width="2.5"/>
+                    <line x1="578" y1="150" x2="578" y2="165" stroke="#f59e0b" stroke-width="2.5"/>
+                    <text x="528" y="143" text-anchor="middle" fill="#f59e0b" font-size="9" font-family="JetBrains Mono" font-weight="700">SHORTING BAR (Y)</text>
+                    <rect x="38" y="160" width="148" height="58" rx="8" fill="#0f172a" stroke="${s.k1 ? '#22d3ee' : '#1e293b'}" stroke-width="1.5"/>
+                    ${mk3P([62,112,162], 165, 197, s.k1, '#22d3ee')}
+                    <text x="112" y="211" text-anchor="middle" fill="#22d3ee" font-size="10" font-family="JetBrains Mono" font-weight="700">K1 UTAMA • <tspan fill="${s.k1 ? '#22d3ee' : '#64748b'}">${s.k1 ? 'CLOSED' : 'OPEN'}</tspan></text>
+                    <rect x="246" y="160" width="148" height="58" rx="8" fill="#0f172a" stroke="${s.k3 ? '#10b981' : '#1e293b'}" stroke-width="1.5"/>
+                    ${mk3P([270,320,370], 165, 197, s.k3, '#10b981')}
+                    <text x="320" y="211" text-anchor="middle" fill="#10b981" font-size="10" font-family="JetBrains Mono" font-weight="700">K3 DELTA • <tspan fill="${s.k3 ? '#10b981' : '#64748b'}">${s.k3 ? 'CLOSED' : 'OPEN'}</tspan></text>
+                    <rect x="454" y="160" width="148" height="58" rx="8" fill="#0f172a" stroke="${s.k2 ? '#f59e0b' : '#1e293b'}" stroke-width="1.5"/>
+                    ${mk3P([478,528,578], 165, 197, s.k2, '#f59e0b')}
+                    <text x="528" y="211" text-anchor="middle" fill="#f59e0b" font-size="10" font-family="JetBrains Mono" font-weight="700">K2 STAR • <tspan fill="${s.k2 ? '#f59e0b' : '#64748b'}">${s.k2 ? 'CLOSED' : 'OPEN'}</tspan></text>
+                    <rect x="42" y="236" width="140" height="32" rx="6" fill="#0f172a" stroke="${s.trip ? '#ef4444' : '#475569'}" stroke-width="1.5"/>
+                    <text x="112" y="256" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono" font-weight="700">TOR (F1)</text>
+                    <line x1="62" y1="197" x2="62" y2="236" stroke="#ef4444" stroke-width="2.2"/>
+                    <line x1="112" y1="197" x2="112" y2="236" stroke="#eab308" stroke-width="2.2"/>
+                    <line x1="162" y1="197" x2="162" y2="236" stroke="#3b82f6" stroke-width="2.2"/>
+                    <path d="M62 268 V335 H200" fill="none" stroke="${s.k1 ? '#ef4444' : '#475569'}" stroke-width="2.5" class="${s.k1 ? 'wire-flow' : ''}"/>
+                    <path d="M112 268 V320 H245 V335" fill="none" stroke="${s.k1 ? '#eab308' : '#475569'}" stroke-width="2.5" class="${s.k1 ? 'wire-flow' : ''}"/>
+                    <path d="M162 268 V305 H290 V335" fill="none" stroke="${s.k1 ? '#3b82f6' : '#475569'}" stroke-width="2.5" class="${s.k1 ? 'wire-flow' : ''}"/>
+                    <path d="M270 197 V285 H335 V335" fill="none" stroke="${s.k3 ? '#10b981' : '#475569'}" stroke-width="2.2" class="${s.k3 ? 'wire-flow' : ''}"/>
+                    <path d="M320 197 V275 H380 V335" fill="none" stroke="${s.k3 ? '#10b981' : '#475569'}" stroke-width="2.2" class="${s.k3 ? 'wire-flow' : ''}"/>
+                    <path d="M370 197 V265 H425 V335" fill="none" stroke="${s.k3 ? '#10b981' : '#475569'}" stroke-width="2.2" class="${s.k3 ? 'wire-flow' : ''}"/>
+                    <path d="M478 197 V285 H335" fill="none" stroke="${s.k2 ? '#f59e0b' : '#64748b'}" stroke-width="2" class="${s.k2 ? 'wire-flow' : ''}"/>
+                    <path d="M528 197 V275 H380" fill="none" stroke="${s.k2 ? '#f59e0b' : '#64748b'}" stroke-width="2" class="${s.k2 ? 'wire-flow' : ''}"/>
+                    <path d="M578 197 V265 H425" fill="none" stroke="${s.k2 ? '#f59e0b' : '#64748b'}" stroke-width="2" class="${s.k2 ? 'wire-flow' : ''}"/>
+                    <rect x="175" y="330" width="275" height="72" rx="12" fill="#0f172a" stroke="#334155" stroke-width="2"/>
+                    <text x="200" y="348" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono" font-weight="700">U1</text>
+                    <text x="245" y="348" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono" font-weight="700">V1</text>
+                    <text x="290" y="348" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono" font-weight="700">W1</text>
+                    <text x="335" y="348" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="JetBrains Mono" font-weight="700">W2</text>
+                    <text x="380" y="348" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="JetBrains Mono" font-weight="700">U2</text>
+                    <text x="425" y="348" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="JetBrains Mono" font-weight="700">V2</text>
+                    <g transform="translate(312, 378)">
+                        <circle r="18" fill="#1e293b" stroke="${s.k3 ? '#10b981' : s.k2 ? '#f59e0b' : '#475569'}" stroke-width="2"/>
+                        <g id="motorRotor1" transform="rotate(${s.angle})">
+                            <line x1="-13" y1="0" x2="13" y2="0" stroke="#22d3ee" stroke-width="3" stroke-linecap="round"/>
+                            <line x1="0" y1="-13" x2="0" y2="13" stroke="#22d3ee" stroke-width="3" stroke-linecap="round"/>
+                            <circle r="4" fill="#f8fafc"/>
+                        </g>
+                    </g>
+                    <text x="342" y="382" fill="#e2e8f0" font-size="11" font-family="JetBrains Mono" font-weight="700">M 3~</text>
+                    <text x="195" y="382" fill="${s.k3 ? '#10b981' : s.k2 ? '#f59e0b' : s.trip ? '#ef4444' : '#64748b'}" font-size="10" font-family="JetBrains Mono" font-weight="700">${s.trip ? 'TRIP' : s.k3 ? 'DELTA (Δ)' : s.k2 ? 'STAR (Y)' : 'STOP'}</text>
+                `;
+                cSvg.innerHTML = `
+                    ${ctrlRail}
+                    <line x1="70" y1="24" x2="70" y2="340" stroke="#64748b" stroke-width="2"/>
+                    <g class="svg-btn" onclick="toggleMCB()"><rect x="48" y="42" width="44" height="30" rx="5" fill="#0f172a" stroke="${qCol}" stroke-width="1.5"/><text x="70" y="61" text-anchor="middle" fill="#cbd5e1" font-size="9" font-family="JetBrains Mono" font-weight="700">Q2</text></g>
+                    <rect x="45" y="88" width="50" height="32" rx="5" fill="#0f172a" stroke="#475569" stroke-width="1.5"/>
+                    <text x="102" y="101" fill="#94a3b8" font-size="8" font-family="JetBrains Mono">95-96</text>
+                    <text x="102" y="114" fill="#cbd5e1" font-size="9" font-family="JetBrains Mono" font-weight="700">TOR NC</text>
+                    ${mkAux(70, 95, 113, !s.trip, '#10b981')}
+                    <g class="svg-btn" onclick="pressStop()"><rect x="45" y="138" width="50" height="32" rx="5" fill="#0f172a" stroke="#ef4444" stroke-width="1.5"/><text x="102" y="158" fill="#f87171" font-size="9" font-family="JetBrains Mono" font-weight="700">S0 (STOP)</text>${mkAux(70, 145, 163, true, '#ef4444')}</g>
+                    <g class="svg-btn" onclick="pressStart()"><rect x="45" y="190" width="50" height="32" rx="5" fill="#0f172a" stroke="#10b981" stroke-width="1.5"/><text x="102" y="210" fill="#34d399" font-size="9" font-family="JetBrains Mono" font-weight="700">S1 (START)</text>${mkAux(70, 197, 215, s.running, '#10b981')}</g>
+                    <path d="M70 180 H155 V230 H70" fill="none" stroke="#64748b" stroke-width="1.8"/>
+                    <text x="164" y="208" fill="#22d3ee" font-size="9" font-family="JetBrains Mono" font-weight="700">K1 (13-14)</text>
+                    ${mkAux(155, 195, 215, s.k1, '#22d3ee')}
+                    <rect class="iec-coil-box" x="48" y="340" width="44" height="34" rx="5" ${cGlow(s.k1, '#22d3ee')} stroke-width="2"/><text x="70" y="361" text-anchor="middle" fill="#22d3ee" font-size="10" font-family="JetBrains Mono" font-weight="700">K1</text>
+                    <line x1="70" y1="374" x2="70" y2="404" stroke="#3b82f6" stroke-width="2"/>
+                    <path d="M70 230 H235 V340" fill="none" stroke="#64748b" stroke-width="1.8"/>
+                    <rect class="iec-coil-box" x="213" y="340" width="44" height="34" rx="5" ${cGlow(s.running, '#a855f7')} stroke-width="2"/><text x="235" y="361" text-anchor="middle" fill="#a855f7" font-size="10" font-family="JetBrains Mono" font-weight="700">T1</text>
+                    <line x1="235" y1="374" x2="235" y2="404" stroke="#3b82f6" stroke-width="2"/>
+                    <path d="M235 230 H305 V340" fill="none" stroke="#64748b" stroke-width="1.8"/>
+                    <text x="313" y="258" fill="#a855f7" font-size="8" font-family="JetBrains Mono">T1 NC</text>
+                    ${mkAux(305, 245, 265, !s.k3 && s.phase !== 'TRANSITION', '#a855f7')}
+                    <text x="313" y="302" fill="#10b981" font-size="8" font-family="JetBrains Mono">K3 NC</text>
+                    ${mkAux(305, 290, 310, !s.k3, '#10b981')}
+                    <rect class="iec-coil-box" x="283" y="340" width="44" height="34" rx="5" ${cGlow(s.k2, '#f59e0b')} stroke-width="2"/><text x="305" y="361" text-anchor="middle" fill="#f59e0b" font-size="10" font-family="JetBrains Mono" font-weight="700">K2</text>
+                    <line x1="305" y1="374" x2="305" y2="404" stroke="#3b82f6" stroke-width="2"/>
+                    <path d="M305 230 H375 V340" fill="none" stroke="#64748b" stroke-width="1.8"/>
+                    <text x="342" y="258" text-anchor="end" fill="#a855f7" font-size="8" font-family="JetBrains Mono">T1 NO</text>
+                    ${mkAux(375, 245, 265, s.k3, '#a855f7')}
+                    <text x="342" y="302" text-anchor="end" fill="#f59e0b" font-size="8" font-family="JetBrains Mono">K2 NC</text>
+                    ${mkAux(375, 290, 310, !s.k2, '#f59e0b')}
+                    <rect class="iec-coil-box" x="353" y="340" width="44" height="34" rx="5" ${cGlow(s.k3, '#10b981')} stroke-width="2"/><text x="375" y="361" text-anchor="middle" fill="#10b981" font-size="10" font-family="JetBrains Mono" font-weight="700">K3</text>
+                    <line x1="375" y1="374" x2="375" y2="404" stroke="#3b82f6" stroke-width="2"/>
+                `;
+            } else if (s.mode === 'DOL') {
+                pSvg.innerHTML = `
+                    ${busbar}
+                    <circle cx="270" cy="30" r="3.5" fill="#ef4444"/><circle cx="320" cy="48" r="3.5" fill="#eab308"/><circle cx="370" cy="66" r="3.5" fill="#3b82f6"/>
+                    <line x1="270" y1="30" x2="270" y2="165" stroke="#ef4444" stroke-width="2.5"/>
+                    <line x1="320" y1="48" x2="320" y2="165" stroke="#eab308" stroke-width="2.5"/>
+                    <line x1="370" y1="66" x2="370" y2="165" stroke="#3b82f6" stroke-width="2.5"/>
+                    <g class="svg-btn" onclick="toggleMCB()">
+                        <rect x="242" y="86" width="156" height="48" rx="8" fill="#0f172a" stroke="#475569" stroke-width="1.5"/>
+                        <text x="320" y="99" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono" font-weight="700">MCB Q1 (3P)</text>
+                        ${mk3P([270,320,370], 95, 117, s.mcb, '#10b981')}
+                        <text x="320" y="130" text-anchor="middle" fill="${qCol}" font-size="9" font-family="JetBrains Mono" font-weight="700">${s.mcb ? 'ON' : 'OFF'}</text>
+                    </g>
+                    <rect x="242" y="160" width="156" height="58" rx="8" fill="#0f172a" stroke="${s.k1 ? '#10b981' : '#1e293b'}" stroke-width="1.5"/>
+                    ${mk3P([270,320,370], 165, 197, s.k1, '#10b981')}
+                    <text x="320" y="212" text-anchor="middle" fill="#10b981" font-size="10" font-family="JetBrains Mono" font-weight="700">K1 DOL • <tspan fill="${s.k1 ? '#10b981' : '#64748b'}">${s.k1 ? 'CLOSED' : 'OPEN'}</tspan></text>
+                    <rect x="248" y="236" width="144" height="32" rx="6" fill="#0f172a" stroke="${s.trip ? '#ef4444' : '#475569'}" stroke-width="1.5"/>
+                    <text x="320" y="256" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono" font-weight="700">TOR (F1)</text>
+                    <line x1="270" y1="197" x2="270" y2="236" stroke="#ef4444" stroke-width="2.2"/>
+                    <line x1="320" y1="197" x2="320" y2="236" stroke="#eab308" stroke-width="2.2"/>
+                    <line x1="370" y1="197" x2="370" y2="236" stroke="#3b82f6" stroke-width="2.2"/>
+                    <line x1="270" y1="268" x2="270" y2="330" stroke="${s.k1 ? '#ef4444' : '#475569'}" stroke-width="2.5" class="${s.k1 ? 'wire-flow' : ''}"/>
+                    <line x1="320" y1="268" x2="320" y2="330" stroke="${s.k1 ? '#eab308' : '#475569'}" stroke-width="2.5" class="${s.k1 ? 'wire-flow' : ''}"/>
+                    <line x1="370" y1="268" x2="370" y2="330" stroke="${s.k1 ? '#3b82f6' : '#475569'}" stroke-width="2.5" class="${s.k1 ? 'wire-flow' : ''}"/>
+                    <rect x="220" y="330" width="200" height="72" rx="12" fill="#0f172a" stroke="#334155" stroke-width="2"/>
+                    <text x="270" y="346" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono" font-weight="700">U1</text>
+                    <text x="320" y="346" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono" font-weight="700">V1</text>
+                    <text x="370" y="346" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono" font-weight="700">W1</text>
+                    <g transform="translate(320,376)">
+                        <circle r="18" fill="#1e293b" stroke="${s.k1 ? '#10b981' : '#475569'}" stroke-width="2"/>
+                        <g id="motorRotor1" transform="rotate(${s.angle})">
+                            <line x1="-13" y1="0" x2="13" y2="0" stroke="#22d3ee" stroke-width="3" stroke-linecap="round"/>
+                            <line x1="0" y1="-13" x2="0" y2="13" stroke="#22d3ee" stroke-width="3" stroke-linecap="round"/>
+                            <circle r="4" fill="#f8fafc"/>
+                        </g>
+                    </g>
+                    <text x="352" y="380" fill="#e2e8f0" font-size="11" font-family="JetBrains Mono" font-weight="700">M 3~</text>
+                    <text x="236" y="380" fill="${s.k1 ? '#10b981' : '#64748b'}" font-size="10" font-family="JetBrains Mono" font-weight="700">${s.k1 ? 'DOL' : 'STOP'}</text>
+                `;
+                cSvg.innerHTML = `
+                    ${ctrlRail}
+                    <line x1="160" y1="24" x2="160" y2="338" stroke="#64748b" stroke-width="2"/>
+                    <g class="svg-btn" onclick="toggleMCB()"><rect x="138" y="42" width="44" height="30" rx="5" fill="#0f172a" stroke="${qCol}" stroke-width="1.5"/><text x="160" y="61" text-anchor="middle" fill="#cbd5e1" font-size="9" font-family="JetBrains Mono" font-weight="700">Q2</text></g>
+                    <rect x="135" y="88" width="50" height="32" rx="5" fill="#0f172a" stroke="#475569" stroke-width="1.5"/>
+                    <text x="192" y="101" fill="#94a3b8" font-size="8" font-family="JetBrains Mono">95-96</text>
+                    <text x="192" y="114" fill="#cbd5e1" font-size="9" font-family="JetBrains Mono" font-weight="700">TOR NC</text>
+                    ${mkAux(160, 95, 113, !s.trip, '#10b981')}
+                    <g class="svg-btn" onclick="pressStop()"><rect x="135" y="138" width="50" height="32" rx="5" fill="#0f172a" stroke="#ef4444" stroke-width="1.5"/><text x="192" y="158" fill="#f87171" font-size="9" font-family="JetBrains Mono" font-weight="700">S0 (STOP)</text>${mkAux(160, 145, 163, true, '#ef4444')}</g>
+                    <g class="svg-btn" onclick="pressStart()"><rect x="135" y="190" width="50" height="32" rx="5" fill="#0f172a" stroke="#10b981" stroke-width="1.5"/><text x="192" y="210" fill="#34d399" font-size="9" font-family="JetBrains Mono" font-weight="700">S1 (START)</text>${mkAux(160, 197, 215, s.running, '#10b981')}</g>
+                    <path d="M160 180 H270 V230 H160" fill="none" stroke="#64748b" stroke-width="1.8"/>
+                    <text x="280" y="209" fill="#22d3ee" font-size="9" font-family="JetBrains Mono" font-weight="700">K1 (13-14)</text>
+                    ${mkAux(270, 195, 215, s.k1, '#22d3ee')}
+                    <rect class="iec-coil-box" x="138" y="338" width="44" height="34" rx="5" ${cGlow(s.k1, '#10b981')} stroke-width="2"/><text x="160" y="359" text-anchor="middle" fill="#10b981" font-size="10" font-family="JetBrains Mono" font-weight="700">K1</text>
+                    <line x1="160" y1="372" x2="160" y2="404" stroke="#3b82f6" stroke-width="2"/>
+                `;
+            } else if (s.mode === 'FWD_REV') {
+                const fOn = s.phase === 'FWD', rOn = s.phase === 'REV';
+                pSvg.innerHTML = `
+                    ${busbar}
+                    <g class="svg-btn" onclick="toggleMCB()">
+                        <rect x="108" y="84" width="148" height="46" rx="8" fill="#0f172a" stroke="#475569" stroke-width="1.5"/>
+                        <text x="182" y="97" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono" font-weight="700">MCB Q1 (3P)</text>
+                        ${mk3P([132,182,232], 94, 114, s.mcb, '#10b981')}
+                        <text x="182" y="126" text-anchor="middle" fill="${qCol}" font-size="9" font-family="JetBrains Mono" font-weight="700">${s.mcb ? 'ON' : 'OFF'}</text>
+                    </g>
+                    <line x1="132" y1="30" x2="132" y2="165" stroke="#ef4444" stroke-width="2.2"/>
+                    <line x1="182" y1="48" x2="182" y2="165" stroke="#eab308" stroke-width="2.2"/>
+                    <line x1="232" y1="66" x2="232" y2="165" stroke="#3b82f6" stroke-width="2.2"/>
+                    <path d="M132 140 H498 V165" fill="none" stroke="#ef4444" stroke-width="2"/>
+                    <path d="M182 146 H448 V165" fill="none" stroke="#eab308" stroke-width="2"/>
+                    <path d="M232 152 H398 V165" fill="none" stroke="#3b82f6" stroke-width="2"/>
+                    <text x="448" y="134" text-anchor="middle" fill="#a855f7" font-size="9" font-family="JetBrains Mono" font-weight="700">Tukar Fasa L1 ↔ L3</text>
+                    <rect x="108" y="160" width="148" height="58" rx="8" fill="#0f172a" stroke="${fOn ? '#22d3ee' : '#1e293b'}" stroke-width="1.5"/>
+                    ${mk3P([132,182,232], 165, 197, fOn, '#22d3ee')}
+                    <text x="182" y="212" text-anchor="middle" fill="#22d3ee" font-size="10" font-family="JetBrains Mono" font-weight="700">KF FWD • <tspan fill="${fOn ? '#22d3ee' : '#64748b'}">${fOn ? 'CLOSED' : 'OPEN'}</tspan></text>
+                    <rect x="374" y="160" width="148" height="58" rx="8" fill="#0f172a" stroke="${rOn ? '#818cf8' : '#1e293b'}" stroke-width="1.5"/>
+                    ${mk3P([398,448,498], 165, 197, rOn, '#818cf8')}
+                    <text x="448" y="212" text-anchor="middle" fill="#818cf8" font-size="10" font-family="JetBrains Mono" font-weight="700">KR REV • <tspan fill="${rOn ? '#818cf8' : '#64748b'}">${rOn ? 'CLOSED' : 'OPEN'}</tspan></text>
+                    <path d="M132 197 V285 H270 V330 M398 197 V285 H270" fill="none" stroke="${fOn ? '#22d3ee' : rOn ? '#818cf8' : '#475569'}" stroke-width="2.2" class="${(fOn || rOn) ? 'wire-flow' : ''}"/>
+                    <path d="M182 197 V275 H320 V330 M448 197 V275 H320" fill="none" stroke="${fOn ? '#22d3ee' : rOn ? '#818cf8' : '#475569'}" stroke-width="2.2" class="${(fOn || rOn) ? 'wire-flow' : ''}"/>
+                    <path d="M232 197 V265 H370 V330 M498 197 V265 H370" fill="none" stroke="${fOn ? '#22d3ee' : rOn ? '#818cf8' : '#475569'}" stroke-width="2.2" class="${(fOn || rOn) ? 'wire-flow' : ''}"/>
+                    <rect x="215" y="330" width="210" height="72" rx="12" fill="#0f172a" stroke="#334155" stroke-width="2"/>
+                    <g transform="translate(320,368)">
+                        <circle r="18" fill="#1e293b" stroke="${fOn ? '#22d3ee' : rOn ? '#818cf8' : '#475569'}" stroke-width="2"/>
+                        <g id="motorRotor1" transform="rotate(${s.angle})">
+                            <line x1="-13" y1="0" x2="13" y2="0" stroke="${rOn ? '#818cf8' : '#22d3ee'}" stroke-width="3" stroke-linecap="round"/>
+                            <line x1="0" y1="-13" x2="0" y2="13" stroke="${rOn ? '#818cf8' : '#22d3ee'}" stroke-width="3" stroke-linecap="round"/>
+                            <circle r="4" fill="#f8fafc"/>
+                        </g>
+                    </g>
+                    <text x="320" y="396" text-anchor="middle" fill="${fOn ? '#22d3ee' : rOn ? '#818cf8' : '#64748b'}" font-size="9" font-family="JetBrains Mono" font-weight="700">${fOn ? 'PUTAR KANAN (CW)' : rOn ? 'PUTAR KIRI (CCW)' : 'STOP'}</text>
+                `;
+                cSvg.innerHTML = `
+                    ${ctrlRail}
+                    <line x1="130" y1="24" x2="130" y2="338" stroke="#64748b" stroke-width="2"/>
+                    <path d="M130 120 H285 V338" fill="none" stroke="#64748b" stroke-width="2"/>
+                    <g class="svg-btn" onclick="pressStop()"><rect x="105" y="56" width="50" height="32" rx="5" fill="#0f172a" stroke="#ef4444" stroke-width="1.5"/><text x="162" y="76" fill="#f87171" font-size="9" font-family="JetBrains Mono" font-weight="700">S0 (STOP)</text>${mkAux(130, 63, 81, true, '#ef4444')}</g>
+                    <g class="svg-btn" onclick="pressFwd()"><rect x="105" y="150" width="50" height="32" rx="5" fill="#0f172a" stroke="#22d3ee" stroke-width="1.5"/><text x="130" y="196" text-anchor="middle" fill="#22d3ee" font-size="9" font-family="JetBrains Mono" font-weight="700">S1 (FWD)</text>${mkAux(130, 157, 175, fOn, '#22d3ee')}</g>
+                    <g class="svg-btn" onclick="pressRev()"><rect x="260" y="150" width="50" height="32" rx="5" fill="#0f172a" stroke="#818cf8" stroke-width="1.5"/><text x="285" y="196" text-anchor="middle" fill="#818cf8" font-size="9" font-family="JetBrains Mono" font-weight="700">S2 (REV)</text>${mkAux(285, 157, 175, rOn, '#818cf8')}</g>
+                    <text x="130" y="242" text-anchor="middle" fill="#818cf8" font-size="8" font-family="JetBrains Mono">KR NC</text>
+                    ${mkAux(130, 248, 270, !rOn, '#818cf8')}
+                    <text x="285" y="242" text-anchor="middle" fill="#22d3ee" font-size="8" font-family="JetBrains Mono">KF NC</text>
+                    ${mkAux(285, 248, 270, !fOn, '#22d3ee')}
+                    <rect class="iec-coil-box" x="108" y="338" width="44" height="34" rx="5" ${cGlow(fOn, '#22d3ee')} stroke-width="2"/><text x="130" y="359" text-anchor="middle" fill="#22d3ee" font-size="10" font-family="JetBrains Mono" font-weight="700">KF</text>
+                    <rect class="iec-coil-box" x="263" y="338" width="44" height="34" rx="5" ${cGlow(rOn, '#818cf8')} stroke-width="2"/><text x="285" y="359" text-anchor="middle" fill="#818cf8" font-size="10" font-family="JetBrains Mono" font-weight="700">KR</text>
+                    <line x1="130" y1="372" x2="130" y2="404" stroke="#3b82f6" stroke-width="2"/>
+                    <line x1="285" y1="372" x2="285" y2="404" stroke="#3b82f6" stroke-width="2"/>
+                `;
+            } else {
+                const m1 = s.phase === 'M1', m2 = s.phase === 'M2';
+                pSvg.innerHTML = `
+                    ${busbar}
+                    <line x1="135" y1="30" x2="135" y2="165" stroke="#ef4444" stroke-width="2.2"/>
+                    <line x1="185" y1="48" x2="185" y2="165" stroke="#eab308" stroke-width="2.2"/>
+                    <line x1="235" y1="66" x2="235" y2="165" stroke="#3b82f6" stroke-width="2.2"/>
+                    <line x1="405" y1="30" x2="405" y2="165" stroke="#ef4444" stroke-width="2.2"/>
+                    <line x1="455" y1="48" x2="455" y2="165" stroke="#eab308" stroke-width="2.2"/>
+                    <line x1="505" y1="66" x2="505" y2="165" stroke="#3b82f6" stroke-width="2.2"/>
+                    <g class="svg-btn" onclick="toggleMCB()">
+                        <rect x="111" y="84" width="148" height="46" rx="8" fill="#0f172a" stroke="#475569" stroke-width="1.5"/>
+                        <text x="185" y="97" text-anchor="middle" fill="#cbd5e1" font-size="10" font-family="JetBrains Mono" font-weight="700">MCB Q1 (3P)</text>
+                        ${mk3P([135,185,235], 94, 114, s.mcb, '#10b981')}
+                        <text x="185" y="126" text-anchor="middle" fill="${qCol}" font-size="9" font-family="JetBrains Mono" font-weight="700">${s.mcb ? 'ON' : 'OFF'}</text>
+                    </g>
+                    <rect x="111" y="160" width="148" height="58" rx="8" fill="#0f172a" stroke="${m1 ? '#22d3ee' : '#1e293b'}" stroke-width="1.5"/>
+                    ${mk3P([135,185,235], 165, 197, m1, '#22d3ee')}
+                    <text x="185" y="212" text-anchor="middle" fill="#22d3ee" font-size="10" font-family="JetBrains Mono" font-weight="700">K1 (M1) • <tspan fill="${m1 ? '#22d3ee' : '#64748b'}">${m1 ? 'CLOSED' : 'OPEN'}</tspan></text>
+                    <rect x="381" y="160" width="148" height="58" rx="8" fill="#0f172a" stroke="${m2 ? '#f59e0b' : '#1e293b'}" stroke-width="1.5"/>
+                    ${mk3P([405,455,505], 165, 197, m2, '#f59e0b')}
+                    <text x="455" y="212" text-anchor="middle" fill="#f59e0b" font-size="10" font-family="JetBrains Mono" font-weight="700">K2 (M2) • <tspan fill="${m2 ? '#f59e0b' : '#64748b'}">${m2 ? 'CLOSED' : 'OPEN'}</tspan></text>
+                    <line x1="135" y1="197" x2="135" y2="322" stroke="${m1 ? '#ef4444' : '#475569'}" stroke-width="2.2" class="${m1 ? 'wire-flow' : ''}"/>
+                    <line x1="185" y1="197" x2="185" y2="322" stroke="${m1 ? '#eab308' : '#475569'}" stroke-width="2.2" class="${m1 ? 'wire-flow' : ''}"/>
+                    <line x1="235" y1="197" x2="235" y2="322" stroke="${m1 ? '#3b82f6' : '#475569'}" stroke-width="2.2" class="${m1 ? 'wire-flow' : ''}"/>
+                    <line x1="405" y1="197" x2="405" y2="322" stroke="${m2 ? '#ef4444' : '#475569'}" stroke-width="2.2" class="${m2 ? 'wire-flow' : ''}"/>
+                    <line x1="455" y1="197" x2="455" y2="322" stroke="${m2 ? '#eab308' : '#475569'}" stroke-width="2.2" class="${m2 ? 'wire-flow' : ''}"/>
+                    <line x1="505" y1="197" x2="505" y2="322" stroke="${m2 ? '#3b82f6' : '#475569'}" stroke-width="2.2" class="${m2 ? 'wire-flow' : ''}"/>
+                    <rect x="115" y="322" width="140" height="72" rx="12" fill="#0f172a" stroke="${m1 ? '#22d3ee' : '#334155'}" stroke-width="2"/>
+                    <g transform="translate(185,356)"><circle r="18" fill="#1e293b" stroke="${m1 ? '#22d3ee' : '#475569'}" stroke-width="2"/><g id="motorRotor1" transform="rotate(${s.angle})"><line x1="-13" y1="0" x2="13" y2="0" stroke="#22d3ee" stroke-width="3" stroke-linecap="round"/><line x1="0" y1="-13" x2="0" y2="13" stroke="#22d3ee" stroke-width="3" stroke-linecap="round"/><circle r="4" fill="#f8fafc"/></g></g>
+                    <text x="185" y="388" text-anchor="middle" fill="${m1 ? '#22d3ee' : '#64748b'}" font-size="9" font-family="JetBrains Mono" font-weight="700">MOTOR 1 • ${m1 ? 'ON' : 'OFF'}</text>
+                    <rect x="385" y="322" width="140" height="72" rx="12" fill="#0f172a" stroke="${m2 ? '#f59e0b' : '#334155'}" stroke-width="2"/>
+                    <g transform="translate(455,356)"><circle r="18" fill="#1e293b" stroke="${m2 ? '#f59e0b' : '#475569'}" stroke-width="2"/><g id="motorRotor2" transform="rotate(${s.angle2})"><line x1="-13" y1="0" x2="13" y2="0" stroke="#f59e0b" stroke-width="3" stroke-linecap="round"/><line x1="0" y1="-13" x2="0" y2="13" stroke="#f59e0b" stroke-width="3" stroke-linecap="round"/><circle r="4" fill="#f8fafc"/></g></g>
+                    <text x="455" y="388" text-anchor="middle" fill="${m2 ? '#f59e0b' : '#64748b'}" font-size="9" font-family="JetBrains Mono" font-weight="700">MOTOR 2 • ${m2 ? 'ON' : 'OFF'}</text>
+                `;
+                cSvg.innerHTML = `
+                    ${ctrlRail}
+                    <line x1="90" y1="24" x2="90" y2="338" stroke="#64748b" stroke-width="2"/>
+                    <path d="M90 160 H330 V338 M210 160 V338" fill="none" stroke="#64748b" stroke-width="2"/>
+                    <g class="svg-btn" onclick="pressStart()"><rect x="65" y="76" width="50" height="32" rx="5" fill="#0f172a" stroke="#10b981" stroke-width="1.5"/><text x="122" y="96" fill="#34d399" font-size="9" font-family="JetBrains Mono" font-weight="700">S1 (START)</text>${mkAux(90, 83, 101, s.running, '#10b981')}</g>
+                    <text x="210" y="238" text-anchor="middle" fill="#a855f7" font-size="8" font-family="JetBrains Mono">T1 NC</text>
+                    ${mkAux(210, 245, 267, m1, '#a855f7')}
+                    <text x="330" y="238" text-anchor="middle" fill="#a855f7" font-size="8" font-family="JetBrains Mono">T1 NO</text>
+                    ${mkAux(330, 245, 267, m2, '#a855f7')}
+                    <rect class="iec-coil-box" x="68" y="338" width="44" height="34" rx="5" ${cGlow(s.running, '#a855f7')} stroke-width="2"/><text x="90" y="359" text-anchor="middle" fill="#a855f7" font-size="10" font-family="JetBrains Mono" font-weight="700">T1</text>
+                    <rect class="iec-coil-box" x="188" y="338" width="44" height="34" rx="5" ${cGlow(m1, '#22d3ee')} stroke-width="2"/><text x="210" y="359" text-anchor="middle" fill="#22d3ee" font-size="10" font-family="JetBrains Mono" font-weight="700">K1</text>
+                    <rect class="iec-coil-box" x="308" y="338" width="44" height="34" rx="5" ${cGlow(m2, '#f59e0b')} stroke-width="2"/><text x="330" y="359" text-anchor="middle" fill="#f59e0b" font-size="10" font-family="JetBrains Mono" font-weight="700">K2</text>
+                    <line x1="90" y1="372" x2="90" y2="404" stroke="#3b82f6" stroke-width="2"/>
+                    <line x1="210" y1="372" x2="210" y2="404" stroke="#3b82f6" stroke-width="2"/>
+                    <line x1="330" y1="372" x2="330" y2="404" stroke="#3b82f6" stroke-width="2"/>
+                `;
+            }
+        }
+
+        // Update UI Status & Diagram
+        function updateUI() {
+            const b = document.getElementById('statusBadge');
+            const d = document.getElementById('statusDot');
+            const t = document.getElementById('statusText');
+
+            if (s.trip) {
+                t.textContent = 'OVERLOAD TRIP'; d.className = 'w-2.5 h-2.5 rounded-full bg-rose-500 animate-ping';
+                b.className = 'px-3 py-1.5 rounded-full text-xs font-mono font-semibold bg-rose-950/60 text-rose-400 border border-rose-500/40 flex items-center gap-2';
+            } else if (s.phase === 'STAR') {
+                t.textContent = 'RUNNING (STAR - Y)'; d.className = 'w-2.5 h-2.5 rounded-full bg-amber-400';
+                b.className = 'px-3 py-1.5 rounded-full text-xs font-mono font-semibold bg-amber-950/60 text-amber-300 border border-amber-500/40 flex items-center gap-2';
+            } else if (s.phase === 'TRANSITION') {
+                t.textContent = 'TRANSISI (Y → Δ)'; d.className = 'w-2.5 h-2.5 rounded-full bg-purple-400';
+                b.className = 'px-3 py-1.5 rounded-full text-xs font-mono font-semibold bg-purple-950/60 text-purple-300 border border-purple-500/40 flex items-center gap-2';
+            } else if (s.phase === 'DELTA') {
+                t.textContent = 'RUNNING (DELTA - Δ)'; d.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+                b.className = 'px-3 py-1.5 rounded-full text-xs font-mono font-semibold bg-emerald-950/60 text-emerald-300 border border-emerald-500/40 flex items-center gap-2';
+            } else if (s.phase === 'DOL') {
+                t.textContent = 'RUNNING (DOL)'; d.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400';
+                b.className = 'px-3 py-1.5 rounded-full text-xs font-mono font-semibold bg-emerald-950/60 text-emerald-300 border border-emerald-500/40 flex items-center gap-2';
+            } else if (s.phase === 'FWD') {
+                t.textContent = 'FORWARD (KF)'; d.className = 'w-2.5 h-2.5 rounded-full bg-cyan-400';
+                b.className = 'px-3 py-1.5 rounded-full text-xs font-mono font-semibold bg-cyan-950/60 text-cyan-300 border border-cyan-500/40 flex items-center gap-2';
+            } else if (s.phase === 'REV') {
+                t.textContent = 'REVERSE (KR)'; d.className = 'w-2.5 h-2.5 rounded-full bg-indigo-400';
+                b.className = 'px-3 py-1.5 rounded-full text-xs font-mono font-semibold bg-indigo-950/60 text-indigo-300 border border-indigo-500/40 flex items-center gap-2';
+            } else if (s.phase === 'M1') {
+                t.textContent = 'MOTOR 1 AKTIF (K1)'; d.className = 'w-2.5 h-2.5 rounded-full bg-cyan-400';
+                b.className = 'px-3 py-1.5 rounded-full text-xs font-mono font-semibold bg-cyan-950/60 text-cyan-300 border border-cyan-500/40 flex items-center gap-2';
+            } else if (s.phase === 'M2') {
+                t.textContent = 'MOTOR 2 AKTIF (K2)'; d.className = 'w-2.5 h-2.5 rounded-full bg-amber-400';
+                b.className = 'px-3 py-1.5 rounded-full text-xs font-mono font-semibold bg-amber-950/60 text-amber-300 border border-amber-500/40 flex items-center gap-2';
+            } else {
+                t.textContent = 'STANDBY (OFF)'; d.className = 'w-2.5 h-2.5 rounded-full bg-slate-500';
+                b.className = 'px-3 py-1.5 rounded-full text-xs font-mono font-semibold bg-slate-800 text-slate-400 border border-slate-700 flex items-center gap-2';
+            }
+
+            document.getElementById('txtMCB').textContent = s.mcb ? 'ON' : 'OFF';
+            document.getElementById('txtMCB').className = s.mcb ? 'text-emerald-400' : 'text-rose-400';
+            renderDiagrams();
+        }
+
+        // Inisialisasi Grafik Chart.js Real-time
+        const chart = new Chart(document.getElementById('currentChart').getContext('2d'), {
+            type: 'line',
+            data: {
+                labels: Array(60).fill(''),
+                datasets: [
+                    {
+                        label: 'Arus Aktual (A)',
+                        data: Array(60).fill(0),
+                        borderColor: '#22d3ee',
+                        backgroundColor: 'rgba(34, 211, 238, 0.12)',
+                        borderWidth: 2,
+                        fill: true,
+                        tension: 0.25,
+                        pointRadius: 0
+                    },
+                    {
+                        label: 'Referensi DOL (A)',
+                        data: Array(60).fill(0),
+                        borderColor: '#f59e0b',
+                        borderWidth: 1.5,
+                        borderDash: [5, 4],
+                        fill: false,
+                        tension: 0.25,
+                        pointRadius: 0
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                scales: {
+                    y: { min: 0, max: 90, grid: { color: 'rgba(148,163,184,0.1)' }, ticks: { color: '#94a3b8', font: { size: 10 } } },
+                    x: { display: false }
+                },
+                plugins: { legend: { labels: { color: '#cbd5e1', font: { size: 10 } } } }
+            }
+        });
+
+        // Loop Simulasi (50ms)
+        let tickCount = 0;
+        setInterval(() => {
+            const dt = s.slowMo ? 0.015 : 0.05;
+            if (s.phase === 'STAR') {
+                s.t1Elapsed += dt;
+                const nom = 14 * (s.loadPct / 100);
+                s.current = Math.max(nom * 0.9, 28 * Math.exp(-s.t1Elapsed * 0.45) + nom * 0.5);
+                s.torque = 33;
+                if (s.t1Elapsed >= s.t1Set) {
+                    s.phase = 'TRANSITION';
+                    s.k2 = false;
+                    s.transTimer = 0.14;
+                    log('Timer T1 selesai: K2 (STAR) OPEN, jeda transisi...', 'text-purple-400');
+                    updateUI();
+                }
+            } else if (s.phase === 'TRANSITION') {
+                s.transTimer -= dt;
+                s.current = 0;
+                if (s.transTimer <= 0) {
+                    s.phase = 'DELTA';
+                    s.k3 = true;
+                    log('K3 (DELTA) CLOSED — Motor beroperasi penuh (Δ)', 'text-emerald-400');
+                    updateUI();
+                }
+            } else if (s.phase === 'DELTA') {
+                s.current = 14 * (s.loadPct / 100) + (Math.random() - 0.5) * 0.6;
+                s.torque = s.loadPct;
+            } else if (s.phase === 'DOL' || s.phase === 'FWD' || s.phase === 'REV') {
+                s.t1Elapsed = Math.min(99, s.t1Elapsed + dt);
+                const nom = 14 * (s.loadPct / 100);
+                s.current = s.t1Elapsed < 1.2
+                    ? Math.max(nom, 72 * Math.exp(-s.t1Elapsed * 1.4))
+                    : nom + (Math.random() - 0.5) * 0.6;
+                s.torque = s.loadPct;
+            } else if (s.phase === 'M1' || s.phase === 'M2') {
+                s.t1Elapsed += dt;
+                s.current = 14 * (s.loadPct / 100) + (Math.random() - 0.5) * 0.6;
+                s.torque = s.loadPct;
+                if (s.t1Elapsed >= s.t1Set) {
+                    s.t1Elapsed = 0;
+                    if (s.phase === 'M1') {
+                        s.phase = 'M2'; s.k1 = false; s.k2 = true;
+                        log('Timer T1 selesai: Bergantian ke MOTOR 2 (K2)', 'text-amber-400');
+                    } else {
+                        s.phase = 'M1'; s.k1 = true; s.k2 = false;
+                        log('Timer T1 selesai: Bergantian ke MOTOR 1 (K1)', 'text-cyan-400');
+                    }
+                    updateUI();
+                }
+            } else {
+                s.current = 0;
+                s.torque = 0;
+            }
+
+            // Putaran rotor motor
+            const step = s.slowMo ? 0.3 : 1;
+            const r1 = document.getElementById('motorRotor1');
+            const r2 = document.getElementById('motorRotor2');
+            if (s.phase === 'STAR' || s.phase === 'DELTA') {
+                const spd = s.phase === 'DELTA' ? 16 : 9;
+                s.angle = (s.angle + spd * step) % 360;
+                if (r1) r1.setAttribute('transform', `rotate(${s.angle})`);
+            } else if (s.phase === 'DOL' || s.phase === 'FWD' || s.phase === 'M1') {
+                s.angle = (s.angle + 16 * step) % 360;
+                if (r1) r1.setAttribute('transform', `rotate(${s.angle})`);
+            } else if (s.phase === 'REV') {
+                s.angle = (s.angle - 16 * step + 360) % 360;
+                if (r1) r1.setAttribute('transform', `rotate(${s.angle})`);
+            } else if (s.phase === 'M2') {
+                s.angle2 = (s.angle2 + 16 * step) % 360;
+                if (r2) r2.setAttribute('transform', `rotate(${s.angle2})`);
+            }
+
+            document.getElementById('valCurrent').textContent = s.current.toFixed(1);
+            document.getElementById('valTorque').textContent = Math.round(s.torque);
+            document.getElementById('valTimer').textContent = s.t1Elapsed.toFixed(1);
+
+            // Update chart setiap ~150ms
+            tickCount++;
+            if (tickCount % 3 === 0) {
+                chart.data.datasets[0].data.push(s.current);
+                chart.data.datasets[0].data.shift();
+                const dolRef = s.phase === 'STAR' ? Math.min(84, s.current * 2.8) : s.current;
+                chart.data.datasets[1].data.push(dolRef);
+                chart.data.datasets[1].data.shift();
+                chart.update();
+            }
+        }, 50);
+
+        // Event Listeners
+        document.getElementById('btnMCB').addEventListener('click', toggleMCB);
+        document.getElementById('btnStart').addEventListener('click', pressStart);
+        document.getElementById('btnStop').addEventListener('click', pressStop);
+        document.getElementById('btnTrip').addEventListener('click', triggerTrip);
+        document.getElementById('btnReset').addEventListener('click', resetTOR);
+        document.getElementById('btnSlowMo').addEventListener('click', toggleSlowMo);
+        document.getElementById('btnSlowMoTop').addEventListener('click', toggleSlowMo);
+        document.getElementById('btnClearLog').addEventListener('click', () => {
+            document.getElementById('eventLog').innerHTML = '';
+        });
+        document.getElementById('rngT1').addEventListener('input', (e) => {
+            s.t1Set = parseFloat(e.target.value);
+            document.getElementById('lblT1').textContent = s.t1Set.toFixed(1);
+        });
+        document.getElementById('rngLoad').addEventListener('input', (e) => {
+            s.loadPct = parseInt(e.target.value, 10);
+            document.getElementById('lblLoad').textContent = s.loadPct;
+        });
+
+        updateUI();
+        log('Simulator Multi-Mode (IEC 60617) siap. Hidupkan MCB Q1/Q2 lalu tekan START.', 'text-cyan-400');
+    </script>
+</body>
+</html>
